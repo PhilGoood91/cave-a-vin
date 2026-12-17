@@ -25,7 +25,9 @@ const COLS = ["ID", "Nom", "Type", "Année", "Bouteilles", "Photo",
 const KEYS = ["id", "nom", "type", "annee", "bouteilles", "photo",
   "apDebut", "apFin", "resume", "accords", "service",
   "analyseLe", "creeLe", "modifLe"];
-const DEFAULT_MODEL = "gemini-3.8-flash";
+// Modèles essayés dans l'ordre : si l'un est saturé (503), sans quota (429) ou retiré (404), on passe au suivant.
+// La propriété GEMINI_MODEL, si elle existe, est essayée en premier.
+const MODELES = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite"];
 
 function props() { return PropertiesService.getScriptProperties(); }
 
@@ -280,32 +282,32 @@ function gemini(parts, opts) {
   if (opts.json) body.generationConfig.responseMimeType = "application/json";
   if (opts.search) body.tools = [{ google_search: {} }];
 
-  let modele = props().getProperty("GEMINI_MODEL") || DEFAULT_MODEL;
-  let res = appelGemini(modele, body, key);
-  // Modèle retiré, ou sans quota gratuit (« limit: 0 ») → on prend le Flash le plus récent
-  if (res.code === 404 || (res.code === 429 && /limit:\s*0\b/.test(res.text))) {
-    const autre = trouverModele(key);
-    if (autre !== modele) {
-      modele = autre;
-      props().setProperty("GEMINI_MODEL", modele);
+  const prefere = props().getProperty("GEMINI_MODEL");
+  const liste = (prefere ? [prefere] : []).concat(MODELES.filter(function (m) { return m !== prefere; }));
+  let res = null, modele = "";
+  for (let i = 0; i < liste.length; i++) {
+    modele = liste[i];
+    res = appelGemini(modele, body, key);
+    // Recherche Google non incluse (offre gratuite) → même modèle, sans recherche, et plus de recherche ensuite
+    if (res.code !== 200 && body.tools && [429, 500, 503].indexOf(res.code) < 0) {
+      delete body.tools;
       res = appelGemini(modele, body, key);
     }
-  }
-  // Recherche Google non incluse (offre gratuite) ou quota de recherche épuisé → on réessaie sans
-  if (res.code !== 200 && body.tools) {
-    delete body.tools;
-    res = appelGemini(modele, body, key);
+    if (res.code === 200) break;
+    if ([404, 429, 500, 503].indexOf(res.code) < 0) break; // autre erreur : inutile d'essayer ailleurs
+    if (body.tools) delete body.tools;                      // modèles suivants : sans recherche, plus sûr
   }
   if (res.code !== 200) {
     let msg = res.text;
     try { msg = JSON.parse(res.text).error.message; } catch (e) {}
-    if (res.code === 429) msg = "quota Gemini atteint (" + modele + "). " + String(msg).split("\n")[0];
+    if (res.code === 503 || res.code === 429) msg = "tous les modèles Gemini sont saturés ou hors quota pour le moment. Réessayez dans quelques minutes. (" + String(msg).split("\n")[0] + ")";
     throw new Error("Gemini (" + res.code + ") : " + String(msg).slice(0, 300));
   }
   const j = JSON.parse(res.text);
   const c = j.candidates && j.candidates[0];
   const txt = c && c.content && c.content.parts ? c.content.parts.map(function (p) { return p.text || ""; }).join("") : "";
   if (!txt) throw new Error("Réponse vide de Gemini");
+  props().setProperty("DERNIER_MODELE", modele);
   return txt.trim();
 }
 
@@ -315,23 +317,6 @@ function appelGemini(modele, body, key) {
     headers: { "x-goog-api-key": key }, muteHttpExceptions: true
   });
   return { code: r.getResponseCode(), text: r.getContentText() };
-}
-
-function trouverModele(key) {
-  const r = UrlFetchApp.fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200",
-    { headers: { "x-goog-api-key": key }, muteHttpExceptions: true });
-  const models = (JSON.parse(r.getContentText()).models || [])
-    .filter(function (m) {
-      return (m.supportedGenerationMethods || []).indexOf("generateContent") >= 0 &&
-        /^models\/gemini-[\d.]+-flash$/.test(m.name);
-    })
-    .map(function (m) { return m.name.replace("models/", ""); })
-    .sort(function (a, b) {
-      const va = a.split("-")[1].split(".").map(Number), vb = b.split("-")[1].split(".").map(Number);
-      return (vb[0] - va[0]) || ((vb[1] || 0) - (va[1] || 0));
-    });
-  if (!models.length) throw new Error("Aucun modèle Gemini Flash disponible pour cette clé");
-  return models[0];
 }
 
 function parseJSON(txt) {
@@ -361,5 +346,16 @@ function testConfiguration() {
   Logger.log("📁 Dossier étiquettes : " + getFolder().getUrl());
   Logger.log("🔐 PIN défini : " + (props().getProperty("PIN") ? "oui" : "NON (cave non protégée)"));
   Logger.log("🍷 Gemini : " + gemini([{ text: "Réponds juste : « Le sommelier est prêt. »" }]));
-  Logger.log("🤖 Modèle utilisé : " + (props().getProperty("GEMINI_MODEL") || DEFAULT_MODEL));
+  Logger.log("🤖 Modèle utilisé : " + props().getProperty("DERNIER_MODELE"));
+}
+
+/** Diagnostic Gemini : teste chaque modèle et chronomètre (n'affiche jamais la clé). */
+function diagnosticGemini() {
+  const key = props().getProperty("GEMINI_API_KEY");
+  Logger.log("Clé présente : " + (key ? "oui" : "NON"));
+  MODELES.forEach(function (mod) {
+    const t = Date.now();
+    const res = appelGemini(mod, { contents: [{ role: "user", parts: [{ text: "Réponds : OK" }] }] }, key);
+    Logger.log(mod + " : HTTP " + res.code + " en " + (Date.now() - t) + " ms → " + res.text.slice(0, 160).replace(/\s+/g, " "));
+  });
 }

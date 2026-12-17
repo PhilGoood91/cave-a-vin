@@ -54,6 +54,6 @@ Ouvrir l'adresse dans Safari, toucher **Partager**, puis **Sur l'écran d'accuei
 ## Bon à savoir
 - **Mode démo** : tant que `WEBHOOK_URL` est vide, l'appli fonctionne localement, sans IA, pour essayer.
 - **Photos** : elles sont rangées dans votre Drive et partagées « avec le lien » pour pouvoir s'afficher. Seule une personne qui connaît l'identifiant exact du fichier peut les voir.
-- **Quota gratuit Gemini** : il est largement suffisant pour une cave personnelle. Le bouton « Tout analyser » espace les demandes de 4 s.
-- **Modèle IA** : `gemini-3.8-flash` par défaut. Si Google le retire, le script choisit seul le Flash le plus récent. Vous pouvez aussi l'imposer avec la propriété `GEMINI_MODEL`.
+- **Quota gratuit Gemini** : aux heures chargées, Google peut refuser un modèle (« high demand »). Le script essaie alors seul le suivant : 3.8 Flash, 3.6 Flash, 3.5 Flash, puis 3.5 Flash-Lite. La recherche Google intégrée n'est active qu'avec la facturation.
+- **Modèle IA** : pour imposer un modèle, ajoutez la propriété `GEMINI_MODEL`. La fonction `diagnosticGemini` teste chaque modèle.
 - **Modifier le script** : après un changement de `Code.gs`, faire *Déployer → Gérer les déploiements → ✏️ → Nouvelle version*, pour garder la même URL.
