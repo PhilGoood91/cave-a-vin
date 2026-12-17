@@ -25,7 +25,7 @@ const COLS = ["ID", "Nom", "Type", "Année", "Bouteilles", "Photo",
 const KEYS = ["id", "nom", "type", "annee", "bouteilles", "photo",
   "apDebut", "apFin", "resume", "accords", "service",
   "analyseLe", "creeLe", "modifLe"];
-const DEFAULT_MODEL = "gemini-2.5-flash";
+const DEFAULT_MODEL = "gemini-3.8-flash";
 
 function props() { return PropertiesService.getScriptProperties(); }
 
@@ -282,20 +282,25 @@ function gemini(parts, opts) {
 
   let modele = props().getProperty("GEMINI_MODEL") || DEFAULT_MODEL;
   let res = appelGemini(modele, body, key);
-  if (res.code === 404) {                       // modèle retiré → on prend le Flash le plus récent
-    modele = trouverModele(key);
-    props().setProperty("GEMINI_MODEL", modele);
-    res = appelGemini(modele, body, key);
+  // Modèle retiré, ou sans quota gratuit (« limit: 0 ») → on prend le Flash le plus récent
+  if (res.code === 404 || (res.code === 429 && /limit:\s*0\b/.test(res.text))) {
+    const autre = trouverModele(key);
+    if (autre !== modele) {
+      modele = autre;
+      props().setProperty("GEMINI_MODEL", modele);
+      res = appelGemini(modele, body, key);
+    }
   }
-  if (res.code !== 200 && res.code !== 429 && body.tools) {   // recherche web indisponible → sans
+  // Recherche Google non incluse (offre gratuite) ou quota de recherche épuisé → on réessaie sans
+  if (res.code !== 200 && body.tools) {
     delete body.tools;
     res = appelGemini(modele, body, key);
   }
-  if (res.code === 429) throw new Error("Quota gratuit Gemini atteint : réessayez dans une minute.");
   if (res.code !== 200) {
     let msg = res.text;
     try { msg = JSON.parse(res.text).error.message; } catch (e) {}
-    throw new Error("Gemini (" + res.code + ") : " + msg);
+    if (res.code === 429) msg = "quota Gemini atteint (" + modele + "). " + String(msg).split("\n")[0];
+    throw new Error("Gemini (" + res.code + ") : " + String(msg).slice(0, 300));
   }
   const j = JSON.parse(res.text);
   const c = j.candidates && j.candidates[0];
@@ -321,7 +326,10 @@ function trouverModele(key) {
         /^models\/gemini-[\d.]+-flash$/.test(m.name);
     })
     .map(function (m) { return m.name.replace("models/", ""); })
-    .sort(function (a, b) { return parseFloat(b.split("-")[1]) - parseFloat(a.split("-")[1]); });
+    .sort(function (a, b) {
+      const va = a.split("-")[1].split(".").map(Number), vb = b.split("-")[1].split(".").map(Number);
+      return (vb[0] - va[0]) || ((vb[1] || 0) - (va[1] || 0));
+    });
   if (!models.length) throw new Error("Aucun modèle Gemini Flash disponible pour cette clé");
   return models[0];
 }
