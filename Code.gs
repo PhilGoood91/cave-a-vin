@@ -284,10 +284,14 @@ function gemini(parts, opts) {
 
   const prefere = props().getProperty("GEMINI_MODEL");
   const liste = (prefere ? [prefere] : []).concat(MODELES.filter(function (m) { return m !== prefere; }));
+  const cache = CacheService.getScriptCache();
   let res = null, modele = "";
   for (let i = 0; i < liste.length; i++) {
     modele = liste[i];
+    // Modèle saturé il y a peu → on le saute (sauf s'il est le dernier recours)
+    if (i < liste.length - 1 && cache.get("sature_" + modele)) continue;
     res = appelGemini(modele, body, key);
+    if (res.code === 503 || res.code === 429) cache.put("sature_" + modele, "1", 900);
     // Recherche Google non incluse (offre gratuite) → même modèle, sans recherche, et plus de recherche ensuite
     if (res.code !== 200 && body.tools && [429, 500, 503].indexOf(res.code) < 0) {
       delete body.tools;
