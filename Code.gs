@@ -27,7 +27,9 @@ const KEYS = ["id", "nom", "type", "annee", "bouteilles", "photo",
   "analyseLe", "creeLe", "modifLe"];
 // Modèles essayés dans l'ordre : si l'un est saturé (503), sans quota (429) ou retiré (404), on passe au suivant.
 // La propriété GEMINI_MODEL, si elle existe, est essayée en premier.
-const MODELES = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite"];
+// gemini-3.8-flash est exclu par défaut : en offre gratuite il reste souvent bloqué plusieurs minutes.
+// Avec la facturation activée, vous pouvez l'imposer via la propriété GEMINI_MODEL = gemini-3.8-flash.
+const MODELES = ["gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.5-flash"];
 
 function props() { return PropertiesService.getScriptProperties(); }
 
